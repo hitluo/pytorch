@@ -1080,7 +1080,16 @@ static Tensor maybe_add_maybe_sub(const Tensor& self, const Tensor& other, const
   auto get_out_like = [&] (const Tensor& tensor)
   {
       auto sizes = meta_out.sizes();
-      return at::_to_copy(tensor.expand(sizes), meta_out.options().device(out_device));
+      auto options = meta_out.options().device(out_device);
+      if (tensor.device().is_cpu() && !out_device.is_cpu()) {
+        // Transfer the (usually 0-dim) operand first and materialize the broadcast
+        // on the destination. Expanding on the host produces a 0-stride view whose
+        // _to_copy has to contiguous() it there first, turning a single scalar into
+        // O(numel) host traffic: 1 GiB zerotensor + 1.0 costs ~230 ms that way,
+        // ~1 ms when the broadcast happens on the device.
+        return tensor.to(options).expand(sizes).contiguous();
+      }
+      return at::_to_copy(tensor.expand(sizes), options);
   };
 
   if (self._is_zerotensor()) {

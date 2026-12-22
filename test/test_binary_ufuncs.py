@@ -517,6 +517,35 @@ class TestBinaryUfuncsDevice(TestCase):
         )
         self._test_reference_numerics(dtype, op, gen, equal_nan=True)
 
+    def test_zerotensor_with_cpu_operand(self, device):
+        # A host-resident operand added to a device-resident ZeroTensor is
+        # transferred first and broadcast on the destination device.
+        shapes = ((3,), (2, 3), (2, 1, 3))
+        operands = (
+            1.0,
+            torch.tensor(2.0),
+            torch.tensor(2),
+            torch.tensor(2.0, device=device),
+        )
+        for shape in shapes:
+            zt = torch._efficientzerotensor(shape, device=device)
+            ref = torch.zeros(shape, device=device)
+            for rhs in operands:
+                with self.subTest(shape=shape, operand=rhs):
+                    expected = ref + rhs
+                    actual = zt + rhs
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(actual.dtype, expected.dtype)
+                    self.assertEqual(actual.device, expected.device)
+                    self.assertEqual(zt - rhs, ref - rhs)
+
+        # A 0-dim ZeroTensor plus a python scalar promotes to the default
+        # dtype, same as the materialized path does for a wrapped number.
+        zt = torch._efficientzerotensor((), device=device)
+        actual = zt + 1.0
+        self.assertEqual(actual.dtype, torch.float64)
+        self.assertEqual(actual, torch.ones((), dtype=torch.float64, device=device))
+
     @ops(binary_ufuncs)
     def test_contig_vs_every_other(self, device, dtype, op):
         lhs = make_tensor(
